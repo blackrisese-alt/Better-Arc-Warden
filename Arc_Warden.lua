@@ -1,5 +1,5 @@
 -- Better Arc Warden release
-local ARC_VERSION = "v1.6.0"
+local ARC_VERSION = "v1.6.1"
 
 -- ╭────────────  BETTER ARC WARDEN  ────────────╮
 -- │         uczone.gitbook.io/api-v2.0/         │
@@ -12669,8 +12669,8 @@ return (function()
 
     local repository = "blackrisese-alt/Better-Arc-Warden"
     local filename = "Arc_Warden.lua"
-    local releaseURL = "https://api.github.com/repos/" .. repository .. "/releases/latest"
     local rawURL = "https://raw.githubusercontent.com/" .. repository .. "/"
+    local releaseURL = rawURL .. "main/release.txt"
     local maxScriptBytes = 2 * 1024 * 1024
     local sourceInfo = debug and debug.getinfo and debug.getinfo(1, "S")
     local gameEngine = _G.Engine
@@ -12820,22 +12820,17 @@ return (function()
         clearNotes()
         message("Проверяем GitHub…")
         refresh()
-        fetch(releaseURL, "application/vnd.github+json", 10, function(body, problem)
+        fetch(releaseURL .. "?t=" .. tostring(timer()), "text/plain", 10, function(body, problem)
             if not body then
                 message(problem, manual)
                 return
             end
-            local ok, data = pcall(function()
-                if #body > 256 * 1024 then return nil end
-                return require("assets.JSON"):decode(body)
-            end)
-            local parts = ok and type(data) == "table" and version(data.tag_name)
-            if not parts or data.draft or data.prerelease then
+            local tag, changelog = body:match("^(v[%d.]+)\r?\n(.*)$")
+            local parts = version(tag)
+            if not parts then
                 message("Некорректный релиз GitHub", manual)
                 return
             end
-            local tag = data.tag_name
-            local changelog = type(data.body) == "string" and data.body or ""
             if #changelog > 8000 then changelog = "Полный список изменений доступен в GitHub Releases." end
             changelog = changelog:gsub("\r\n", "\n"):gsub("[%z\1-\8\11-\31\127]", "")
             if changelog:match("^%s*$") then changelog = "Описание релиза отсутствует." end
