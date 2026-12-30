@@ -1,0 +1,17 @@
+# Better Arc Warden
+
+Lua-скрипт для Arc Warden в Dota 2 с обновлениями через GitHub Releases. Требуется Umbrella с `NEW_UI_LIB`, `LIB_HEROES_DATA` и `CallbacksManager`.
+
+## Установка и обновления
+
+1. Скачайте `Arc_Warden.lua` из [последнего релиза](https://github.com/blackrisese-alt/Better-Arc-Warden/releases/latest) и поместите его в папку `Umbrella/scripts`. Если уже установлена предыдущая копия, переместите её из этой папки перед загрузкой новой.
+2. Откройте **Heroes → Hero List → Better Arc Warden → Обновления**. Там видны установленная версия, результат проверки и описание релиза. Наведите курсор на «Что нового», чтобы прочитать изменения.
+3. В главном меню Dota нажмите **Установить обновление**, затем **Перезагрузить скрипты**. Предыдущая версия сохраняется рядом с Lua-файлом как `Arc_Warden.lua.vX.Y.Z.bak`.
+
+## Как выпустить новую версию
+
+1. Обновите `ARC_VERSION` в начале `Arc_Warden.lua` и загрузите файл в корень репозитория.
+2. В [GitHub Releases](https://github.com/blackrisese-alt/Better-Arc-Warden/releases/new) создайте релиз с таким же тегом, например `v1.6.1`. Тег должен указывать на коммит с обновлённым файлом.
+3. Запишите изменения в описание релиза и приложите `Arc_Warden.lua` для первой установки. Опубликуйте обычный релиз. Игра прочитает его описание из GitHub и скачает Lua-файл из коммита с этим тегом.
+
+[Документация GitHub Releases](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
