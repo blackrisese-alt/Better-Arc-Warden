@@ -1,5 +1,5 @@
 -- Better Arc Warden release
-local ARC_VERSION = "v1.6.1"
+local ARC_VERSION = "v1.7.0"
 
 -- ╭────────────  BETTER ARC WARDEN  ────────────╮
 -- │         uczone.gitbook.io/api-v2.0/         │
@@ -458,7 +458,7 @@ m.textShade=lettering:combo("Тень текста",{"Авто","Включен�
 end
 do
 local textUI=visualGroups["Анимация текста"]
-m.textFX=textUI:combo("Эффект надписей",{"Выключен","Дыхание","Перелив","Импульс"},2,texture(D),"Перелив и импульс проходят по отдельным буквам без изменения ширины строки. Учитывает переключатель анимаций HUD.")
+m.textFX=textUI:combo("Эффект надписей",{"Выключен","Дыхание","Перелив","Импульс"},3,texture(D),"Перелив и импульс проходят по строке с сохранением её ширины. Учитывает переключатель анимаций HUD.")
 m.textScope=textUI:combo("Какие надписи",{"Названия","Таймеры","Названия и таймеры"},1,texture(D))
 m.textRate=textUI:slider("Скорость текста",10,220,75,"%d%%",texture(D))
 m.textPower=textUI:slider("Сила эффекта",0,100,78,"%d%%",texture(D))
@@ -964,9 +964,9 @@ function Combat.point(s)
 end
 function Combat.range(s)
     local n=s.range and s:range()
-    if type(n)=="number" and n>=0 then return n end
+    if type(n)=="number" and n>0 and n<math.huge then return n end
     n=A.GetCastRange and A.GetCastRange(s.ref)
-    return type(n)=="number" and n>=0 and n or 0
+    return type(n)=="number" and n>0 and n<math.huge and n or 0
 end
 local function delayOut()
     if session.latencyAt==now and session.latency then return session.latency end
@@ -1018,12 +1018,23 @@ function Combat.faceTime(a,p)
     end
     return a.turnDelay or 0
 end
-function Combat.castWindow(a,ab,point,destination)
+function Combat.castLead(a,ab,point,destination)
     local turn=destination and Combat.faceTime(a,destination) or 0
+    if point==nil then point=ab and A.GetCastPoint and A.GetCastPoint(ab) end
+    if type(point)~="number" or not (point>=0 and point<10) then point=0 end
+    return delayOut()+math.min(0.42,turn)+point
+end
+function Combat.castWindow(a,ab,point,destination)
     local latency=delayOut()
-    local net=session.rage and latency<=0.08 and math.max(0.036,1.8*latency+0.015) or math.max(0.048,math.min(0.34,2*latency+0.018))
-    local cast=point or A.GetCastPoint(ab) or 0
-    return net+math.max(0,math.min(0.4,turn))+math.max(0,math.min(1.2,cast))
+    local response=session.rage and latency<=0.08 and math.max(0.036,0.8*latency+0.024)
+        or math.max(0.048,math.min(0.45,latency+0.035))
+    return Combat.castLead(a,ab,point,destination)+response
+end
+function Combat.useAge(ab,sent,previous,t)
+    if not A.SecondsSinceLastUse or not sent or type(previous)~="number" then return end
+    local age=A.SecondsSinceLastUse(ab)
+    if type(age)=="number" and age>=0 and age<=math.max(0,t-sent)+0.012
+        and (previous<0 or age<previous) then return age end
 end
 function Combat.recover(a,ab,u,delay)
     if not u or u~=a.target or not seen(u) or E.IsSameTeam(u,a.ref) then return false end
@@ -1098,11 +1109,7 @@ function Combat.dropPending(a)
         local confirmed=p.applied
         if not confirmed and validRef(p.ref) then
             confirmed=(A.GetCooldown(p.ref) or 0)>0 or p.charges and p.charges>0 and Combat.charges(p.ref)<p.charges
-            if not confirmed and p.sent and A.SecondsSinceLastUse then
-                local age=A.SecondsSinceLastUse(p.ref)
-                confirmed=type(age)=="number" and age>=0 and age<=math.max(0,Data.curtime-p.sent)+0.012
-                    and (not p.previousUse or p.previousUse<0 or age<p.previousUse)
-            end
+            if not confirmed then confirmed=Combat.useAge(p.ref,p.sent,p.previousUse,Data.curtime)~=nil end
             if not confirmed and p.effect then
                 local u=p.target or a.ref
                 confirmed=alive(u) and has(u,p.effect)
@@ -1195,10 +1202,8 @@ local function busy(a)
             if A.IsInAbilityPhase(p.ref) then p.phase=true return true end
             if p.volley and has(a.ref,"modifier_item_hurricane_pike_range") then p.applied=true end
             local spent=p.charges and p.charges>0 and Combat.charges(p.ref)<p.charges
-            if (p.item or p.spell) and p.sent and not p.origin and not p.applied and A.SecondsSinceLastUse then
-                local age=A.SecondsSinceLastUse(p.ref)
-                if type(age)=="number" and age>=0 and age<=now-p.sent+0.012
-                    and (not p.previousUse or p.previousUse<0 or age<p.previousUse) then p.applied=true end
+            if (p.item or p.spell) and not p.origin and not p.applied then
+                p.applied=Combat.useAge(p.ref,p.sent,p.previousUse,now)~=nil
             end
             local cooling=(A.GetCooldown(p.ref) or 0)>0
             if p.item=="item_manta" and (p.applied or cooling) then
@@ -2087,9 +2092,7 @@ function Combat.heldTime(u)
     return left
 end
 function Combat.impactTime(a,u,id,ab)
-    local cast=ab and A.GetCastPoint(ab) or 0
-    local turn=Combat.faceTime(a,pos(u))
-    local delay=math.max(0,delayOut())+math.max(0,math.min(0.42,turn))+math.max(0,cast)
+    local delay=Combat.castLead(a,ab,nil,pos(u))
     if id=="item_rod_of_atos" then
         local speed=ab and special(ab,"projectile_speed") or 0
         delay=delay+a.pos:Distance2D(pos(u))/(speed>100 and speed or 1500)
@@ -2545,14 +2548,19 @@ local function fieldCreated(u,mod)
     local center=pos(u)
     if not center then return end
     local t=Data.curtime
-    local zone
+    local zone,closest
     for i=#session.fields,1,-1 do
         local v=session.fields[i]
-        if v.caster==caster and (v.thinker==u or v.sources and v.sources[u]
-            or not v.thinker and t-v.sent<1.6 and v.pos:Distance2D(center)<110
-            or v.confirmedAt and t-v.confirmedAt<0.12 and v.pos:Distance2D(center)<3) then
-            zone=v
-            break
+        if v.caster==caster then
+            if v.thinker==u or v.sources and v.sources[u] then
+                zone=v
+                break
+            end
+            local d=v.pos:Distance2D(center)
+            if (not v.thinker and t>=v.sent and t-v.sent<1.6 and d<110
+                or v.confirmedAt and t-v.confirmedAt<0.12 and d<3) and (not closest or d<closest) then
+                zone,closest=v,d
+            end
         end
     end
     if not zone then
@@ -2604,11 +2612,12 @@ local function updateFields()
         if z.pending then
             local ab=z.ab
             local valid=validRef(ab)
+            local age=valid and Combat.useAge(ab,z.sent,z.previousUse,now)
             if valid and A.IsInAbilityPhase(ab) then
                 z.deadline=now+0.25
-            elseif valid and (A.GetCooldown(ab) or 0)>0 or
-                now>=z.start and not z.hadBuff and alive(z.caster) and inField(z.caster) then
+            elseif valid and (age or (A.GetCooldown(ab) or 0)>0) then
                 z.pending=false
+                z.start=age and math.max(z.sent,now-age) or math.min(now,z.start)
                 if not z.pull or z.pull<=0 then z.pull=Combat.pullRadius(ab) end
                 local owner=z.caster==main.ref and main or z.caster==clone.ref and clone
                 if owner and owner.pending and owner.pending.field==z then owner.pending.applied=true end
@@ -2653,8 +2662,7 @@ function Engine.duo.fieldRoute(a)
     if d>a.range+145 then return false end
     local ab=Combat.ability(a.unit,W)
     if not validRef(ab) then return end
-    local turn=Combat.faceTime(a,p)
-    local delay=delayOut()+(A.GetCastPoint(ab) or 0)+math.min(0.32,turn)
+    local delay=Combat.castLead(a,ab,nil,p)
     local wind=N.GetAttackAnimationTime and N.GetAttackAnimationTime(a.ref) or 0.3
     local shot=math.min(1.05,math.max(delay,(a.nextAttack or now)-now)+wind)
     if a.ttl>0 and a.ttl<shot+0.04 then return false end
@@ -2825,14 +2833,20 @@ local function jointField(a,b,r,reach,mode)
 end
 local function sendField(a,s,p,r,duration,point,other,second,join,protect)
     if not p or not a.pos then return false end
+    local reach=Combat.range(s)
     if a.target and safeTarget(a.target) and (a.mode=="battle" or a.mode=="escort") then
         local q=ground(p)
         local anchor=protect and main.pos or a.pos
-        if not Combat.fieldPointValid(q,anchor) or a.pos:Distance2D(q)>Combat.range(s)+0.05 then return false end
+        if not Combat.fieldPointValid(q,anchor) then return false end
         p=q
     end
-    local zone={caster=a.ref,ab=s.ref,pos=Combat.snapshot(p),r=r,pull=Combat.pullRadius(s.ref),duration=duration,sent=now,start=now+point,
-        pending=true,hadBuff=inField(a.ref),deadline=now+point+0.28,ends=now+point+duration,
+    if a.pos:Distance2D(p)>reach+0.05 then return false end
+    local arrival=Combat.castLead(a,s.ref,point,p)
+    local start=now+arrival
+    if a.ttl and a.ttl>0 and a.ttl<=arrival+0.03 or join and join.ends<=start+0.06 then return false end
+    local previousUse=A.SecondsSinceLastUse and A.SecondsSinceLastUse(s.ref)
+    local zone={caster=a.ref,ab=s.ref,pos=Combat.snapshot(p),r=r,pull=Combat.pullRadius(s.ref),duration=duration,sent=now,start=start,
+        pending=true,previousUse=previousUse,deadline=start+0.28,ends=start+duration,
         second=second,partner=second and other.ref,target=a.target,protect=protect}
     if protect then
         zone.moving=not not Engine.duo.route(main)
@@ -3103,6 +3117,34 @@ local function coverOriginal(a)
     a.protectAt=now
     return true
 end
+function Combat.fieldAgainstRanged(a,other,base,r,reach,shared)
+    local enemy=a.threat
+    if not enemy or not seen(enemy) or not N.IsRanged(enemy) then enemy=a.target end
+    if not enemy or not seen(enemy) or not N.IsRanged(enemy) then return base end
+    local target=pos(enemy)
+    local distance=base:Distance2D(target)
+    if distance>=r+18 then return base end
+    local anchor=a.pos
+    local step=math.min(r*0.68,math.max(35,r+22-distance))
+    local direction=distance>1 and target or anchor+Vector(1,0,0)
+    local away=toward(base,direction,-step)
+    if not away then return base end
+    local dx,dy=away.x-base.x,away.y-base.y
+    local best,bestScore=base,math.huge
+    local function consider(q)
+        if Combat.fieldPointValid(q,anchor) and q:Distance2D(anchor)<=math.min(reach,r*0.93)
+            and (not shared or q:Distance2D(other.pos)<=r*0.93) then
+            local score=math.max(0,r+18-q:Distance2D(target))*3+q:Distance2D(base)*0.45
+            if score<bestScore then best,bestScore=q,score end
+        end
+    end
+    consider(base)
+    consider(away)
+    consider(toward(base,away,step*0.55))
+    consider(ground(away+Vector(-dy*0.58,dx*0.58,0)))
+    consider(ground(away+Vector(dy*0.58,-dx*0.58,0)))
+    return best
+end
 local function field(a)
     a.stage="field"
     if a.fieldAttempt==now then return false end
@@ -3114,9 +3156,10 @@ local function field(a)
     local reach=math.max(0,Combat.range(s)-8)
     local other=a==clone and main or clone
     local mode=m.readNumber(m.fieldMode,1,3,1)
+    local afterCast=now+Combat.castLead(a,s.ref,point,a.pos)+0.06
     if #session.fields==1 then
         local z=session.fields[1]
-        if not z.second and z.ends>now+point+0.04 and z.pos:Distance2D(a.pos)<=z.r
+        if not z.second and z.ends>afterCast and z.pos:Distance2D(a.pos)<=z.r
             and (mode==3 or not N.IsRunning(a.ref)) then return false end
     end
     local route=Engine.duo.route(a)
@@ -3127,8 +3170,8 @@ local function field(a)
     local gap=alive(other.ref) and other.pos and a.pos:Distance2D(other.pos) or math.huge
     for _,z in ipairs(session.fields) do
         local d=z.pos:Distance2D(a.pos)
-        if z.pending and d<z.r+2*r then return false end
-        if z.ends<=now+point+0.04 then
+        if z.pending and (d<=z.r+12 or nextPos and z.pos:Distance2D(nextPos)<=z.r+12) then return false end
+        if z.ends<=afterCast then
             if d<=z.r then
                 if z.caster==a.ref and a==main and gap<r*1.7 and partnerField(a,other) then return false end
                 renew=true
@@ -3168,15 +3211,7 @@ local function field(a)
         if not p then
             local shared=gap<=1.7*r and gap<=2*reach and not (mode==3 and clone.joined)
             p=shared and toward(a.pos,other.pos,gap*0.5) or a.pos
-            if a.target and N.IsRanged(a.target) then
-                local enemy=pos(a.target)
-                local away=math.min(r*0.6,r+40-p:Distance2D(enemy),reach)
-                if away>0 then
-                    local q=toward(p,enemy,-away)
-                    if q:Distance2D(a.pos)<=math.min(reach,r*0.9) and
-                        (not shared or q:Distance2D(other.pos)<=r*0.9) then p=q end
-                end
-            end
+            p=Combat.fieldAgainstRanged(a,other,p,r,reach,shared)
         end
     end
     if not Combat.fieldPointValid(p,a.pos) then
@@ -3184,14 +3219,15 @@ local function field(a)
         p,second=a.pos,nil
     end
     for _,z in ipairs(session.fields) do
-        if z.ends>now+point+0.04 and z.pos:Distance2D(p)<math.min(z.r,r)*0.95 then return false end
+        local sameArea=z.pos:Distance2D(p)<math.min(z.r,r)*0.95
+        if sameArea and (z.pending or z.ends>now+Combat.castLead(a,s.ref,point,p)+0.06) then return false end
     end
     return sendField(a,s,p,r,duration,point,other,second,join)
 end
 local function armTime(ab)
     local t=special(ab,"base_activation_delay")
     if t<=0 then t=special(ab,"activation_delay") end
-    return t>0 and t<=5 and t or 1
+    return t>0 and t<=5 and t or 1.5
 end
 local function walkableLead(p,q,d)
     if d<1 then return p end
@@ -3354,8 +3390,7 @@ function Engine.duo.spark(a,u,timed)
     local p=pos(u)
     local actual=p
     local confidence,horizon=1,0
-    local turn=Combat.faceTime(a,p)
-    local delay=Combat.point(s)+armTime(s.ref)+math.min(0.4,turn+delayOut())
+    local delay=armTime(s.ref)+Combat.castLead(a,s.ref,Combat.point(s),p)
     local radius=Combat.sparkRadius(s.ref)
     if N.IsRunning(u) and not N.IsChannellingAbility(u) then
         local ahead=math.min(3.5,math.max(0,delay-Combat.heldTime(u)))*m.readNumber(m.sparkLead,0,100,65)/100
@@ -4058,7 +4093,8 @@ function Engine.duo.aidField(a)
             or not clear(main.pos,goal) or not Combat.pushPath(main.pos,goal) then return false end
     end
     for _,z in ipairs(session.fields) do
-        if z.ends>now+point+0.04 and (z.pos:Distance2D(main.pos)<=z.r or goal:Distance2D(z.pos)<math.min(z.r,r)) then return false end
+        if z.ends>now+Combat.castLead(a,s.ref,point,goal)+0.06
+            and (z.pos:Distance2D(main.pos)<=z.r or goal:Distance2D(z.pos)<math.min(z.r,r)) then return false end
     end
     a.fieldAttempt=now
     return sendField(a,s,goal,r,duration,point,main)
@@ -4274,15 +4310,17 @@ function Engine.duo.fight(a,u)
     if barrier then
         if barrier=="immune" and m.timedSpark() and a.profile.spells(F) and not Combat.waitInvis(a) and not Engine.duo.windingUp(a,u,d) then
             local ab=Combat.ability(a.unit,F)
-            local left=math.min(Combat.remaining(u,"modifier_black_king_bar_immune"),Combat.remaining(u,"modifier_item_black_king_bar_immune"))
-            if ab and left>0 and left<=armTime(ab)+(A.GetCastPoint(ab) or 0)+math.min(0.4,Combat.faceTime(a,pos(u))+delayOut())-0.04
+            local normal=Combat.remaining(u,"modifier_black_king_bar_immune")
+            local item=Combat.remaining(u,"modifier_item_black_king_bar_immune")
+            local left=math.max(normal<math.huge and normal or 0,item<math.huge and item or 0)
+            if ab and left>0 and left<=armTime(ab)+Combat.castLead(a,ab,nil,pos(u))-0.04
                 and Engine.duo.spark(a,u,true) then return true end
         end
         if not Combat.waitInvis(a) and d<=a.range and a.profile.spells(W) and field(a) then return true end
         if barrier=="aeon" then
             local ab=Combat.ability(a.unit,F)
             local remaining=Combat.remaining(u,"modifier_item_aeon_disk_buff")
-            if ab and remaining>0 and remaining<=armTime(ab)+(A.GetCastPoint(ab) or 0)+math.min(0.4,Combat.faceTime(a,pos(u))+delayOut())
+            if ab and remaining>0 and remaining<=armTime(ab)+Combat.castLead(a,ab,nil,pos(u))
                 and a.profile.spells(F) and not Combat.waitInvis(a) and not Engine.duo.windingUp(a,u,d) and Engine.duo.spark(a,u,true) then return true end
             return stop(a,"Aeon Disk")
         end
@@ -4301,7 +4339,7 @@ function Engine.duo.fight(a,u)
     if not Combat.canOpen(a,d) then
         local remain=focus:invul_duration(true) or 0
         local ab=Combat.ability(a.unit,F)
-        if ab and remain>0 and remain<=armTime(ab)+(A.GetCastPoint(ab) or 0)
+        if ab and remain>0 and remain<=armTime(ab)+Combat.castLead(a,ab,nil,pos(u))
             and a.profile.spells(F) and Engine.duo.spark(a,u) then return true end
         if a==clone and d>a.range and not protected(u) and remain>0 then return Engine.duo.approach(a,u) end
         if remain<=0 and Combat.availableEnemy(u) and not has(u,"modifier_item_aeon_disk_buff")
@@ -6501,13 +6539,15 @@ function Engine.duo.prepareExit(a,u,w)
     local p=pos(u)
     local gap=a.pos:Distance2D(p)
     local s=a.profile.spells(F) and spell(a,F)
-    if s and not Combat.waitInvis(a) and not volley(a) then
-        local turn=Combat.faceTime(a,p)
-        local impact=armTime(s.ref)+Combat.point(s)+delayOut()+math.min(0.35,turn)
-        if w.left<=impact+0.035 and gap<=Combat.range(s)-4 and Combat.pushPath(a.pos,p) then
-            local latest=session.exitSpark
-            if (not latest or latest.u~=u or latest.owner~=a.ref or now>=latest.expires)
-                and castAt(a,s,Engine.duo.exitPoint(a,u,s,p,latest),"К выходу") then
+    if s and not Combat.waitInvis(a) and not volley(a) and gap<=Combat.range(s)-4 then
+        local latest=session.exitSpark
+        local cast=Combat.point(s)
+        local arm=armTime(s.ref)
+        if (not latest or latest.u~=u or latest.owner~=a.ref or now>=latest.expires)
+            and w.left<=arm+cast+delayOut()+0.455 and Combat.pushPath(a.pos,p) then
+            local destination=Engine.duo.exitPoint(a,u,s,p,latest)
+            if destination and w.left<=arm+Combat.castLead(a,s.ref,cast,destination)+0.035
+                and castAt(a,s,destination,"К выходу") then
                 session.exitSpark={owner=a.ref,u=u,expires=now+w.left}
                 a.pending.exitTrap=session.exitSpark
                 return true
@@ -6621,7 +6661,7 @@ function Engine.duo.tpStop(a,u)
     if (session.hard[u] or -math.huge)>now and left>delayOut()+0.04 and m.burst() and a.follow and a.follow.u==u then
         if Combat.thorn(a,u,false) then a.follow=nil return true end
     end
-    if (session.hard[u] or -math.huge)>now or left<=delayOut()+0.04 then
+    if (session.hard[u] or -math.huge)>now then
         if d<=a.range then return attack(a,u,"Атака") end
         a.action="Телепорт цели"
         return true
@@ -6629,8 +6669,6 @@ function Engine.duo.tpStop(a,u)
     local id="item_sheepstick"
     local impact=Combat.controlTime(a,u,id)
     if impact==math.huge then return false end
-    local turn=Combat.faceTime(a,pos(u))
-    impact=impact+math.max(0,turn+delayOut()-0.35)
     if left<=impact+0.04 then
         if d<=a.range then return attack(a,u,"Атака") end
         a.action="Телепорт цели"
@@ -6918,7 +6956,11 @@ function Engine.decide(a)
     if active then Combat.setItems(a,a.target) end
     if active and not Combat.helping(a) and Engine.duo.tpStop(a,a.target) then return end
     if active and not session.rage and a.offenseAt and now<a.offenseAt
-        and not Combat.helping(a) and not danger(a) and not N.IsChannellingAbility(a.target) then return end
+        and not Combat.helping(a) and not danger(a) and not N.IsChannellingAbility(a.target)
+        and not (a.defense and a.defense.barrier) and not Engine.duo.window(a.target) then
+        if Engine.duo.interrupt(a,a.target) then return end
+        return Engine.duo.strike(a,a.target)
+    end
     if active and not Combat.helping(a) then
         local window=Engine.duo.window(a.target)
         if window then return Engine.duo.prepareExit(a,a.target,window) end
@@ -8267,7 +8309,7 @@ end
 
 local font,icons
 local colors={
-    shadow=Color(1,5,12,175),ink=Color(10,17,29,235),slot=Color(30,43,61,230),
+    shadow=Color(1,5,12,195),softShadow=Color(1,5,12,82),ink=Color(10,17,29,235),slot=Color(30,43,61,230),
     white=Color(245,249,255,255),dim=Color(166,187,209,255),mint=Color(90,238,199,255),
     gold=Color(255,200,112,255),red=Color(255,118,116,255),blue=Color(127,192,255,255),
     purple=Color(195,164,255,255),shade=Color(3,10,20,155),edge=Color(68,86,111,205)
@@ -8528,12 +8570,12 @@ do
         end
 
     end
-    function H.animateInk(col,timer,phase)
+    function H.animateInk(col,timer,phase,amount)
         if not panel.textPhase or col==colors.ink or col==colors.red or col==colors.gold then return col end
         if timer and panel.textScope==1 or not timer and panel.textScope==2 then return col end
         local u=(panel.textPhase+(phase or 0))%1
-        local f=0.5-0.5*math.cos(u*6.2831853)
-        if panel.textFX==4 then f=f^5 end
+        local f=amount or (0.5-0.5*math.cos(u*6.2831853))
+        if not amount and panel.textFX==4 then f=f^5 end
         local level=math.floor(f*panel.textPower*48+0.5)
         if level==0 then return col end
         local ramp=panel.textInks[col]
@@ -8557,9 +8599,47 @@ do
         end
         return ramp[level]
     end
+    function H.drawLetterShadow(face,px,x,y,str,shadow)
+        if not shadow then return end
+        if px>=17 then H.drawText(face,px,Vec2(x+1,y+shadow+1),str,colors.softShadow,{true,true}) end
+        H.drawText(face,px,Vec2(x,y+shadow),str,colors.shadow,{true,true})
+    end
+    local sweepWeights={0.19,0.56,0.92,0.56,0.19}
+    function H.letterSweep(str,x,y,px,base,timer,phase,shadow)
+        if not font or not font.native or panel.syntheticBold or not Render or not Render.PushClip or not Render.PopClip
+            or panel.textPasses<#sweepWeights then return false end
+        local size=H.textSize(font,px,str)
+        if not size or size.x<14 or size.y<=0 then return false end
+        local left=math.floor(x-size.x*0.5+0.5)
+        local top=math.floor(y-size.y*0.5+0.5)
+        local span=math.max(9,math.min(size.x*(panel.textFX==4 and 0.39 or 0.62),66))
+        local progress=(panel.textPhase+(phase or 0))%1
+        local origin=left+progress*(size.x+span)-span
+        local at=Vec2(left,top)
+        H.drawLetterShadow(font,px,x,y,str,shadow)
+        H.drawText(font,px,Vec2(x,y),str,base,{true,true})
+        for i,weight in ipairs(sweepWeights) do
+            local l=math.max(left-1,math.floor(origin+span*(i-1)/#sweepWeights+0.5))
+            local r=math.min(left+size.x+1,math.floor(origin+span*i/#sweepWeights+0.5))
+            if r>l and H.native("PushClip",Vec2(l,top-3),Vec2(r,top+size.y+3),true) then
+                local ink=H.animateInk(base,timer,phase,weight)
+                local ok,result=pcall(font.draw,font.id,px,str,at,ink)
+                Render.PopClip()
+                panel.textPasses=panel.textPasses-1
+                if not ok or result==false then
+                    nativeRejected=true
+                    panel.family=nil
+                    break
+                end
+            end
+        end
+        return true
+    end
     function H.letters(str,x,y,px,base,timer,phase,shadow)
         if not panel.textPhase or panel.textFX<3 or base==colors.ink or base==colors.red or base==colors.gold
-            or timer and panel.textScope==1 or not timer and panel.textScope==2 or #str>64 or px<=16 then return false end
+            or timer and panel.textScope==1 or not timer and panel.textScope==2 or #str>80 or px<12 then return false end
+        if H.letterSweep(str,x,y,px,base,timer,phase,shadow) then return true end
+        if px<=16 or panel.textPasses<2 then return false end
         if panel.glyphFont~=font or (panel.glyphCount or 0)>=96 then
             panel.glyphs,panel.glyphCount,panel.glyphFont={},0,font
         end
@@ -8583,7 +8663,9 @@ do
             panel.glyphCount=panel.glyphCount+1
             panel.glyphs[key]=row
         end
-        if shadow then H.drawText(font,px,Vec2(x,y+shadow),str,colors.shadow,{true,true}) end
+        if panel.textPasses<#row then return false end
+        panel.textPasses=panel.textPasses-#row
+        H.drawLetterShadow(font,px,x,y,str,shadow)
         for i,v in ipairs(row) do
             if v[1]~=" " then
                 local ink=H.animateInk(base,timer,(phase or 0)-(i-1)/math.max(5,#row))
@@ -8665,13 +8747,13 @@ function Engine.hud.panelTheme()
             panel.ambient=tint(sr*0.73+20,sg*0.73+20,sb*0.73+20,124)
         elseif shadowMode==2 then panel.ambient=tint(1,2,5,142)
         else panel.ambient=tint(10+sr*0.12,12+sg*0.12,17+sb*0.12,112) end
-        panel.contact=tint(1,2,5,192)
-        panel.penumbra=tint(1,3,7,128)
+        panel.contact=tint(1,2,5,154)
+        panel.penumbra=tint(1,3,7,90)
         if shadowMode==3 then
-            panel.shadowFallback={tint(sr,sg,sb,17),tint(sr,sg,sb,25),tint(sr,sg,sb,32),tint(1,2,5,50)}
+            panel.shadowFallback={tint(sr,sg,sb,10),tint(sr,sg,sb,17),tint(sr,sg,sb,23),tint(1,2,5,40)}
         else
             local factor=shadowMode==2 and 1.5 or 1
-            panel.shadowFallback={tint(2,4,9,15*factor),tint(2,4,9,22*factor),tint(2,4,9,32*factor),tint(1,2,5,48*factor)}
+            panel.shadowFallback={tint(2,4,9,9*factor),tint(2,4,9,15*factor),tint(2,4,9,23*factor),tint(1,2,5,40*factor)}
         end
         panel.spread=(1+amount*0.006)*spread/100
     end
@@ -8715,6 +8797,7 @@ function Engine.hud.panelTheme()
     panel.signals=panel.glint and m.signals()
 
     Engine.hud.letterStyle()
+    panel.textPasses=44
     panel.textPhase=nil
     if panel.glint and m.readNumber(m.textFX,1,4,2)>1 and m.readNumber(m.textPower,0,100,78)>0 then
         local r,g,b=m.textAccent()
@@ -9098,7 +9181,7 @@ do
                 panel.shortShadow=Render.Shadow
                 if panel.unsupported then panel.unsupported.Shadow=nil end
             end
-            return H.native("Shadow",Vec2(l,t+dy),Vec2(u,v+dy),c,math.max(1,soft),rad)
+            return H.native("Shadow",Vec2(l,t),Vec2(u,v),c,math.max(1,soft),rad)
         end
         local shift=math.min(8,spread*0.23)
         if layer(0,panel.ambient,spread) then
@@ -9583,7 +9666,7 @@ do
             tint=H.animateInk(tint,true,offset)
         end
 
-        if shadow then Engine.hud.drawText(font,px,Vec2(x,y+shadow),str,colors.shadow,{true,true}) end
+        H.drawLetterShadow(font,px,x,y,str,shadow)
         Engine.hud.drawText(font,px,Vec2(x,y),str,tint,{true,true})
     end
     function H.reflection(x,y,w,h,k,offset)
@@ -9723,7 +9806,7 @@ do
             local py=math.floor(y+h*0.5+cy*k+0.5)
             local shadow=H.textShadow(panel.alpha>=45,k)
             if warn then
-                if shadow then Engine.hud.drawText(font,pixels,Vec2(cx,py+shadow),str,colors.shadow,{true,true}) end
+                H.drawLetterShadow(font,pixels,cx,py,str,shadow)
                 Engine.hud.drawText(font,pixels,Vec2(cx,py),str,tint,{true,true})
             else
                 H.zoneText(str,cx,py,pixels,tint,cy>0 and 0.24 or 0.07,shadow)
@@ -11091,10 +11174,9 @@ function Engine.hud.draw()
             end
         end
 
-        if shadow then
-            Engine.hud.drawText(f or font,math.max(1,math.floor(size*k+0.5)),Vec2(px,py+shadow),str,colors.shadow,{true,true})
-        end
-        Engine.hud.drawText(f or font,math.max(1,math.floor(size*k+0.5)),Vec2(px,py),str,col,{true,true})
+        local pixels=math.max(1,math.floor(size*k+0.5))
+        Engine.hud.drawLetterShadow(f or font,pixels,px,py,str,shadow)
+        Engine.hud.drawText(f or font,pixels,Vec2(px,py),str,col,{true,true})
     end
     if not panel.widths or panel.scale~=worldScale or panel.hudSize~=hudScale or panel.badgeSize~=badgeScale or panel.measure~=Engine.hud.textSize or panel.widthCount>=256 then
         panel.widths,panel.widthCount,panel.scale,panel.hudSize,panel.measure,panel.badgeSize={},0,worldScale,hudScale,Engine.hud.textSize,badgeScale
