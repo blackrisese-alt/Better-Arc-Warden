@@ -15,3 +15,10 @@ Lua-скрипт для Arc Warden в Dota 2 с обновлениями чер�
 3. После публикации обновите `release.txt` в ветке `main`. На первой строке укажите тег, на следующих — список изменений. Игра покажет этот текст и скачает Lua-файл из коммита с указанным тегом.
 
 [Документация GitHub Releases](https://docs.github.com/en/repositories/releasing-projects-on-github/managing-releases-in-a-repository)
+
+## Liquid Metal и SVG LED
+
+- **Оформление HUD → Стиль интерфейса → Liquid Metal** включает хромированную панель двойника, рамки секций, ленту кастов и метки.
+- **Радиусы способностей → SVG LED для поля и Спарков** накладывает движение оригинальных светящихся частиц на границы обеих способностей.
+
+Кадры обоих эффектов встроены в Lua-файл. Исходники и лицензии. [Metal FX, MIT](https://github.com/Jakubantalik/metal-fx) · [SVG LED Shader, CC0](https://github.com/npanium/SVG-LED-Shader)
